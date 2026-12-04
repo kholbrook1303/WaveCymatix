@@ -11,10 +11,11 @@ For help getting Raspberry Pi OS setup refer to: [Install Raspberry Pi OS using 
 </details>
 
 ## Update the System
-Make sure the OS is up-to-date before proceeding!
+Make sure the OS is up-to-date before proceeding.  Reboot after updating before running the WaveCymatix installers!
 ```
 sudo apt update
 sudo apt upgrade -y
+sudo reboot
 ```
 
 <details>
@@ -22,49 +23,49 @@ sudo apt upgrade -y
 
 ### Install WaveCymatix
 
-Download and extract the source archive from the
-[GitHub releases page](https://github.com/kholbrook1303/WaveCymatix/releases),
-then open a terminal in the extracted directory. The installer needs the
-complete archive, including `bin/installer.env` and `bin/installer_core.py`;
-do not pipe the script directly into a shell.
+Choose either method to get the complete source directory. The installer needs
+all of its files, including `bin/installer.env` and `bin/installer_core.py`.
 
-By default, the installer selects the latest stable GitHub release. If none
-exists, it warns and selects the most recently published prerelease instead.
-Once a stable release exists, use `--ref <tag>` to select a prerelease.
-For an update, download the appropriate release archive again so that you also
-have its installer. If no release has been published, use a complete checkout
-with `--local-install` instead.
+**Option 1: Download a release (recommended for most users)**
 
-The installer operation is selected with `--mode` (`install`, `update`, or
-`uninstall`). The performance profile is a separate `--profile` option:
-`minimal` leaves performance settings at their defaults, while `optimized`
-applies hardware-aware performance tuning.
+1. Open the [WaveCymatix releases page](https://github.com/kholbrook1303/WaveCymatix/releases).
+2. Select the latest release, then under **Assets** download **Source code (zip)**.
+3. Open your Downloads folder, right-click the downloaded ZIP file, and choose
+   **Extract Here** or **Extract All**. This creates a WaveCymatix folder.
+4. Open that extracted folder in your file manager, right-click inside it, and
+   choose **Open in Terminal**. The terminal should be in the folder containing
+   the `bin` directory.
 
-The installer also supports the following optional plugins (all Linux-only, see the [Plugin & Monitor Support Matrix](SETUP.md#plugin--monitor-support-matrix) for platform availability):
-- bluetooth: Bluetooth audio
-- shairport-sync: Airplay casting support
-- plexamp: PlexAmp casting support and web UI for library control (Requires Plex Pass)
-- spotifyd: Spotify Connect (Requires premium subscription)
+**Option 2: Clone the repository and check out its latest version tag**
 
-When plugins are enabled via the installer `-p` switch, the matching values in `/opt/WaveCymatix/conf/settings.toml` under `[plugins]` are automatically set to `true`.
+In a terminal, run:
 
-The installer also auto-detects a GPU/hardware performance tier (Raspberry Pi 3/4/5 are explicitly recognized; other hardware defaults to the `low` tier) and tunes `projectM.fps`/`meshX`/`meshY` accordingly when run with `--profile optimized`.
+```bash
+git clone https://github.com/kholbrook1303/WaveCymatix.git
+cd WaveCymatix
+git fetch --tags
+git checkout "$(git tag --sort=-version:refname | head -n 1)"
+```
 
-**Reinstalling / upgrading:** the installer replaces the application package and retires legacy root-level code while preserving configuration, presets, textures, sprites, custom content, preset backups, and the media library database. It also removes the legacy `/etc/xdg/autostart/projectm.desktop` entry and old Python virtual environment when appropriate.
-
-See below for usage instructions and examples.
+The final command checks out the highest version-numbered tag. Keep the terminal
+open in the WaveCymatix folder for the commands below.
 
 #### Common commands
 
+> **Raspberry Pi:** Use the hardware aware settings to ensure the resolution, mesh, and fps settings are properly configured for the best visual experience. Fullscreen-exclusive mode requires you to be running x11. To do this go into raspi-config -> Advanced Options -> Wayland and choose x11. x11 is also required if your using hyperion with QT screen capture.
+
 ```bash
+# Install with hardware-aware settings
+sudo bash bin/install-linux.sh --mode install --profile optimized
+
 # Install with hardware-aware settings and autostart
 sudo bash bin/install-linux.sh --mode install --profile optimized --autostart
 
+# Install with hardware-aware settings and selected audio plugins
+sudo bash bin/install-linux.sh --mode install --profile optimized --plugins bluetooth,shairport-sync,spotifyd,plexamp
+
 # Install with minimal performance settings
 sudo bash bin/install-linux.sh --mode install --profile minimal
-
-# Install with selected audio plugins
-sudo bash bin/install-linux.sh --mode install --autostart --plugins bluetooth,shairport-sync,spotifyd,plexamp
 
 # Update to the default release, preserving configuration and user data
 sudo bash bin/install-linux.sh --mode update
@@ -105,12 +106,12 @@ sudo apt install build-essential cmake libgl1-mesa-dev mesa-common-dev libglm-de
 ```
 
 ### Download/extract/build libprojectM
-The current build this project uses is 4.1.7, built with the OpenGL Core renderer (`-DENABLE_GLES=OFF`). Older/newer releases may not perform well on lower-end hardware such as the Raspberry Pi, so it is advised to stick to this version unless you know what you're doing.
+The current build this project uses is 4.1.8, built with the OpenGL Core renderer (`-DENABLE_GLES=OFF`). Older/newer releases may not perform well on lower-end hardware such as the Raspberry Pi, so it is advised to stick to this version unless you know what you're doing.
 ```
 cd /tmp/Builds
-wget https://github.com/projectM-visualizer/projectm/releases/download/v4.1.7/libprojectM-4.1.7.tar.gz
-tar xf libprojectM-4.1.7.tar.gz
-cd /tmp/Builds/libprojectM-4.1.7/
+wget https://github.com/projectM-visualizer/projectm/releases/download/v4.1.8/libprojectM-4.1.8.tar.gz
+tar xf libprojectM-4.1.8.tar.gz
+cd /tmp/Builds/libprojectM-4.1.8/
 mkdir build
 cd build
 cmake -DENABLE_GLES=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local ..
