@@ -6,6 +6,13 @@ WaveCymatix supports **Linux** (Raspberry Pi OS is the primary/reference platfor
 - **[Windows Installation](SETUP-WINDOWS.md)**
 - **[macOS Installation](SETUP-MACOS.md)**
 
+When upgrading to a release that stores its installer compatibility marker in
+`bin/VERSION`, download and run the installer from that release. Older
+installers expect the marker at the repository root and cannot install it.
+The new installer also accepts the root marker in older releases.
+This change raises the installer API level to 2; it does not change the
+application version.
+
 Once installed, see [⚙️ Configuration](#%EF%B8%8F-configuration) below — it applies to all OSes, with OS-specific notes called out per section.
 
 ---
@@ -22,8 +29,9 @@ definitions remain in `conf/sprites.ini`.
 
 During an application update, the installer adds settings and tables present in
 the shipped TOML defaults but missing from your files. Existing values and
-comments are left unchanged, so new settings become available without requiring
-manual config edits.
+comments are left unchanged, except for installer-managed paths: missing or
+blank paths are populated, and shipped default paths are relocated to the
+current installation directory. Existing custom paths are preserved.
 
 <details>
 <summary><b>WaveCymatix Configuration</b></summary>
@@ -60,10 +68,11 @@ Enables/disables each audio-source/media-control plugin. See the [Plugin & Monit
 ```
 plexamp = false        # Universal (Linux/Windows/macOS)
 windows_media = false  # Windows only
+macos_media = false    # macOS only; requires mediaremote-adapter
 airplay = false        # Linux only
 bluetooth = false      # Linux only
 spotify = false        # Linux only
-vlc = true             # Linux only
+vlc = true             # Linux/Windows/macOS
 ```
 
 ### `[vlc]`, `[plexamp]` — plugin-specific settings
@@ -77,6 +86,12 @@ Enable/configure the three visual modes (`projectm`, `slideshow` of local images
 
 ### `[projectm]`
 projectMSDL/libprojectM window and rendering settings (fullscreen, resolution, preset/texture paths, FPS, mesh size, transitions, etc.). See the inline comments in `settings.toml` for details on each key.
+
+The installers set installation-owned paths relative to the install directory:
+`playlistDbPath` to `data/media_library.db`, `projectM.presetDeleteBackupPath`
+to `preset_backup`, `projectM.presetPath` to `presets`, `projectM.texturePath`
+to `textures`, and `projectM.texturePath.1` to `sprites`. Additional custom
+preset and texture paths are preserved.
 
 > **Raspberry Pi resolution guidance:**
 > - Raspberry Pi 5 (HDMI): `width=1280 height=720`
@@ -127,6 +142,7 @@ systemctl --user restart pulseaudio.service
 | VLC | ✅ | ✅ | ✅ | `vlc`, `python-vlc` | `[plugins] vlc` |
 | Plexamp | ✅ | ⚠️ Manual only | ⚠️ Manual only | Node.js + Plexamp headless client (Plex Pass) | `[plugins] plexamp` |
 | Windows Media Transport Controls | ❌ | ✅ | ❌ | `winsdk` (GSMTC) | `[plugins] windows_media` |
+| macOS Media | ❌ | ❌ | ✅ | mediaremote-adapter | `[plugins] macos_media` |
 | Audio track lookup (ShazamIO) | ✅ | ✅ | ✅ | Network access | `[audio_lookup] enabled` |
 
 Notes:

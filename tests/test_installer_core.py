@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import venv
 from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
@@ -413,6 +414,66 @@ class InstallerCoreTests(unittest.TestCase):
                 supported_api=1,
             )
 
+    def test_new_installer_marker_is_validated_and_installed_without_root_marker(self):
+        (self.source / "VERSION").rename(self.source / "bin" / "VERSION")
+        resolved = installer_core.resolve_source(
+            None, self.source, "local", self.root / "cache", self.output, supported_api=1
+        )
+        self.assertEqual(resolved["path"], str(self.source.resolve()))
+        self.output.mkdir()
+        (self.output / "VERSION").write_text("INSTALLER_API=1\n", encoding="utf-8")
+        stage = installer_core.stage(self.source, self.output)
+        with mock.patch.object(installer_core, "validate"):
+            installer_core.commit_application(
+                stage, self.output, sys.executable, "v1", "commit", "main", "assets"
+            )
+        self.assertEqual((self.output / "bin" / "VERSION").read_text(encoding="utf-8"), "INSTALLER_API=1\n")
+        self.assertFalse((self.output / "VERSION").exists())
+        self.assertFalse(stage.exists())
+
+    def test_new_installer_marker_takes_priority_over_legacy_marker(self):
+        (self.source / "bin" / "VERSION").write_text("INSTALLER_API=2\n", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "requires installer API 2"):
+            installer_core.resolve_source(
+                None, self.source, "local", self.root / "cache", self.output, supported_api=1
+            )
+
+    def test_current_source_requires_new_installer_api(self):
+        source = Path(__file__).parents[1]
+        with self.assertRaisesRegex(RuntimeError, "requires installer API 2"):
+            installer_core.resolve_source(
+                None, source, "local", self.root / "cache", self.output, supported_api=1
+            )
+        values = dict(
+            line.split("=", 1)
+            for line in (source / "bin" / "installer.env").read_text(encoding="utf-8").splitlines()
+            if line and not line.startswith("#")
+        )
+        resolved = installer_core.resolve_source(
+            None, source, "local", self.root / "cache", self.output,
+            supported_api=int(values["INSTALLER_API"]),
+        )
+        self.assertEqual(resolved["path"], str(source.resolve()))
+
+    def test_legacy_marker_remains_installable_with_new_installer(self):
+        installer_core.resolve_source(
+            None, self.source, "local", self.root / "cache", self.output, supported_api=1
+        )
+        installer_core.stage(self.source, self.output)
+        installer_core.commit(self.output)
+        self.assertEqual((self.output / "VERSION").read_text(encoding="utf-8"), "INSTALLER_API=1\n")
+
+    def test_marker_migration_restores_root_marker_on_rollback(self):
+        (self.source / "VERSION").rename(self.source / "bin" / "VERSION")
+        self.output.mkdir()
+        (self.output / "VERSION").write_text("INSTALLER_API=1\n", encoding="utf-8")
+        installer_core.stage(self.source, self.output)
+        installer_core.commit(self.output)
+        self.assertFalse((self.output / "VERSION").exists())
+
+        installer_core.rollback_application_changes(self.output)
+        self.assertEqual((self.output / "VERSION").read_text(encoding="utf-8"), "INSTALLER_API=1\n")
+
     def test_application_version_is_read_from_package_version_file(self):
         version_file = self.source / "src" / "wavecymatix" / "VERSION"
         self.assertEqual(installer_core.read_app_version(version_file), "1.2.3")
@@ -433,7 +494,7 @@ class InstallerCoreTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(
                 RuntimeError,
-                r"missing required paths: VERSION, pyproject\.toml, src/wavecymatix/app\.py.*-LocalInstall or -Source",
+                r"missing required paths: bin/VERSION or VERSION, pyproject\.toml, src/wavecymatix/app\.py.*-LocalInstall or -Source",
             ):
                 installer_core.resolve_source(
                     "https://example.invalid/WaveCymatix.git",
@@ -476,6 +537,7 @@ class InstallerCoreTests(unittest.TestCase):
         )
 
     def test_prepare_application_owns_shared_staging_content_and_python_setup(self):
+        (self.source / "VERSION").rename(self.source / "bin" / "VERSION")
         (self.output / "conf").mkdir(parents=True)
         (self.output / "conf" / "settings.toml").write_text(
             '[general]\nvalue = "user"\n', encoding="utf-8"
@@ -588,6 +650,103 @@ class InstallerCoreTests(unittest.TestCase):
             ),
             python_calls,
         )
+
+    def test_prepare_application_enables_macports_packages_in_existing_venv(self):
+        installer_core.manifest_operation(self.output, "begin")
+        installer_core.update_manifest_component(
+            self.output, "python", "installed", {"requirements_sha256": "same-digest"}
+        )
+        environment = self.output / ".venv"
+        python_path = installer_core._venv_python(environment)
+        python_path.parent.mkdir(parents=True)
+        python_path.write_text("", encoding="utf-8")
+        config = environment / "pyvenv.cfg"
+        config.write_text("include-system-site-packages = false\n", encoding="utf-8")
+        content = {"path": "", "ref": "main", "commit": "commit", "staged": False}
+        with (
+            mock.patch.object(installer_core, "prepare_content", return_value=content),
+            mock.patch.object(installer_core, "_run_python") as run_python,
+            mock.patch.object(installer_core, "_python_version", return_value="3.12"),
+            mock.patch.object(installer_core, "_python_base_prefix", return_value=Path("base")),
+            mock.patch.object(installer_core, "_full_python_version", return_value="3.12.1"),
+            mock.patch.object(installer_core, "requirements_hash", return_value="same-digest"),
+        ):
+            result = installer_core.prepare_application(
+                self.source, self.output, "system-python", "3.12", 1,
+                "https://example.invalid/assets.git", "main", macports_python_packages=True,
+            )
+        self.assertIn("include-system-site-packages = true", config.read_text())
+        run_python.assert_any_call(
+            str(python_path),
+            ["-m", "pip", "install", "--only-binary=llvmlite,numba",
+             "-r", str(Path(result["stage_dir"]) / "requirements.txt")],
+        )
+
+    def test_prepare_application_creates_macports_venv_with_system_packages(self):
+        installer_core.manifest_operation(self.output, "begin")
+        environment = self.output / ".venv"
+        python_path = installer_core._venv_python(environment)
+        content = {"path": "", "ref": "main", "commit": "commit", "staged": False}
+        calls = []
+
+        def fake_run_python(python, arguments):
+            calls.append((python, arguments))
+            if arguments[:2] == ["-m", "venv"]:
+                python_path.parent.mkdir(parents=True, exist_ok=True)
+                python_path.write_text("", encoding="utf-8")
+                (environment / "pyvenv.cfg").write_text(
+                    "include-system-site-packages = true\n", encoding="utf-8"
+                )
+
+        with (
+            mock.patch.object(installer_core, "prepare_content", return_value=content),
+            mock.patch.object(installer_core, "_run_python", side_effect=fake_run_python),
+            mock.patch.object(installer_core, "_python_version", return_value="3.12"),
+            mock.patch.object(installer_core, "_python_base_prefix", return_value=Path("base")),
+            mock.patch.object(installer_core, "_full_python_version", return_value="3.12.1"),
+        ):
+            installer_core.prepare_application(
+                self.source, self.output, "system-python", "3.12", 1,
+                "https://example.invalid/assets.git", "main", macports_python_packages=True,
+            )
+        self.assertIn(
+            ("system-python", ["-m", "venv", "--system-site-packages", str(environment)]),
+            calls,
+        )
+        self.assertIn((str(python_path), ["-c", "import llvmlite.binding; import numba"]), calls)
+
+    def test_system_site_packages_enables_real_venv_without_recreating_it(self):
+        environment = self.root / "isolated"
+        venv.EnvBuilder(with_pip=False).create(environment)
+        python = installer_core._venv_python(environment)
+        command = [str(python), "-c", "import json, site; print(json.dumps(site.getsitepackages()))"]
+        before = json.loads(subprocess.check_output(command, text=True))
+        self.assertTrue(installer_core._enable_system_site_packages(environment))
+        after = json.loads(subprocess.check_output(command, text=True))
+        self.assertTrue(set(after) - set(before))
+        self.assertFalse(installer_core._enable_system_site_packages(environment))
+
+    def test_macports_venv_from_other_python_is_not_modified(self):
+        installer_core.manifest_operation(self.output, "begin")
+        environment = self.output / ".venv"
+        python_path = installer_core._venv_python(environment)
+        python_path.parent.mkdir(parents=True)
+        python_path.write_text("", encoding="utf-8")
+        config = environment / "pyvenv.cfg"
+        config.write_text("include-system-site-packages = false\n", encoding="utf-8")
+        content = {"path": "", "ref": "main", "commit": "commit", "staged": False}
+        with (
+            mock.patch.object(installer_core, "prepare_content", return_value=content),
+            mock.patch.object(installer_core, "_python_version", return_value="3.12"),
+            mock.patch.object(installer_core, "_python_base_prefix",
+                              side_effect=[Path("macports"), Path("other")]),
+            self.assertRaisesRegex(RuntimeError, "--reinstall-venv"),
+        ):
+            installer_core.prepare_application(
+                self.source, self.output, "system-python", "3.12", 1,
+                "https://example.invalid/assets.git", "main", macports_python_packages=True,
+            )
+        self.assertEqual(config.read_text(), "include-system-site-packages = false\n")
 
     def test_stage_and_commit_preserve_user_state_and_runtime(self):
         self.output.mkdir()
@@ -1213,6 +1372,36 @@ class InstallerCoreTests(unittest.TestCase):
         installer_core.ensure_install_paths(config, self.output)
         self.assertEqual(config.read_text(encoding="utf-8"), configured)
 
+    def test_ensure_install_paths_adds_active_default_visual_paths(self):
+        config = self.output / "conf" / "settings.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            "[projectm]\n"
+            '#"projectM.presetPath" = "/a/preset/path"\n'
+            '#"projectM.texturePath" = "/a/texture/path"\n'
+            '#"projectM.texturePath.1" = "/another/texture/path"\n',
+            encoding="utf-8",
+        )
+
+        installer_core.ensure_install_paths(config, self.output)
+
+        configured = config.read_text(encoding="utf-8")
+        parsed = installer_core.tomllib.loads(configured)["projectm"]
+        self.assertEqual(
+            parsed["projectM.presetPath"], str(self.output.resolve() / "presets")
+        )
+        self.assertEqual(
+            parsed["projectM.texturePath"], str(self.output.resolve() / "textures")
+        )
+        self.assertEqual(
+            parsed["projectM.texturePath.1"], str(self.output.resolve() / "sprites")
+        )
+        self.assertIn('#"projectM.presetPath" = "/a/preset/path"', configured)
+        self.assertIn('#"projectM.texturePath" = "/a/texture/path"', configured)
+
+        installer_core.ensure_install_paths(config, self.output)
+        self.assertEqual(config.read_text(encoding="utf-8"), configured)
+
     def test_ensure_install_paths_replaces_shipped_paths_in_place(self):
         config = self.output / "conf" / "settings.toml"
         config.parent.mkdir(parents=True)
@@ -1328,6 +1517,52 @@ class InstallerCoreTests(unittest.TestCase):
         configured = config.read_text(encoding="utf-8")
         self.assertIn('playlistDbPath = "/user/media.db"', configured)
         self.assertIn('"projectM.presetDeleteBackupPath" = "/user/backup"', configured)
+
+    def test_ensure_install_paths_fills_blank_and_missing_data_paths(self):
+        config = self.output / "settings.toml"
+        self.output.mkdir()
+        config.write_text(
+            '[general]\nplaylistDbPath = ""\n'
+            '[projectm]\n'
+            '#"projectM.presetDeleteBackupPath" = "/a/preset_backup/path/"\n',
+            encoding="utf-8",
+        )
+
+        installer_core.ensure_install_paths(config, self.output)
+
+        configured = config.read_text(encoding="utf-8")
+        parsed = installer_core.tomllib.loads(configured)
+        self.assertEqual(
+            parsed["general"]["playlistDbPath"],
+            str(self.output.resolve() / "data" / "media_library.db"),
+        )
+        self.assertEqual(
+            parsed["projectm"]["projectM.presetDeleteBackupPath"],
+            str(self.output.resolve() / "preset_backup"),
+        )
+        self.assertIn('#"projectM.presetDeleteBackupPath" = "/a/preset_backup/path/"', configured)
+
+    def test_ensure_install_paths_relocates_shipped_data_paths(self):
+        config = self.output / "settings.toml"
+        self.output.mkdir()
+        config.write_text(
+            '[general]\nplaylistDbPath = "/opt/WaveCymatix/data/media_library.db"\n'
+            '[projectm]\n'
+            '"projectM.presetDeleteBackupPath" = "/opt/WaveCymatix/preset_backup"\n',
+            encoding="utf-8",
+        )
+
+        installer_core.ensure_install_paths(config, self.output)
+
+        parsed = installer_core.tomllib.loads(config.read_text(encoding="utf-8"))
+        self.assertEqual(
+            parsed["general"]["playlistDbPath"],
+            str(self.output.resolve() / "data" / "media_library.db"),
+        )
+        self.assertEqual(
+            parsed["projectm"]["projectM.presetDeleteBackupPath"],
+            str(self.output.resolve() / "preset_backup"),
+        )
 
     def test_ensure_install_paths_handles_windows_paths(self):
         config = self.output / "settings.toml"

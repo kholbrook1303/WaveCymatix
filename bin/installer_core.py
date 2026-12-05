@@ -33,7 +33,6 @@ APP_ITEMS = (
     "pyproject.toml",
     "requirements.txt",
     "src",
-    "VERSION",
 )
 INSTALL_ITEMS = (
     "bin",
@@ -43,7 +42,7 @@ INSTALL_ITEMS = (
     "requirements.txt",
     "VERSION",
 )
-LEGACY_APP_ITEMS = ("assets", "core", "lib", "WaveCymatix.py")
+LEGACY_APP_ITEMS = ("assets", "core", "lib", "WaveCymatix.py", "VERSION")
 CONTENT_ITEMS = ("presets", "textures", "sprites")
 INSTALL_PHASES = (
     "Phase 1: preflight",
@@ -90,9 +89,16 @@ def validate_source(source: Path, output: Path) -> None:
     fail(f"Source directory must not be the same as or inside the install directory: {source}")
 
 
+def installer_version_path(source: Path) -> Path:
+    current = source / "bin" / "VERSION"
+    if current.exists() or current.is_symlink():
+        return current
+    return source / "VERSION"
+
+
 def validate_source_contents(source: Path) -> None:
     required_paths = {
-        "VERSION": (source / "VERSION").is_file(),
+        "bin/VERSION or VERSION": installer_version_path(source).is_file(),
         "pyproject.toml": (source / "pyproject.toml").is_file(),
         "src/wavecymatix/app.py": (source / "src" / "wavecymatix" / "app.py").is_file(),
         "src/wavecymatix/core": (source / "src" / "wavecymatix" / "core").is_dir(),
@@ -343,6 +349,8 @@ def stage(source: Path, output: Path) -> Path:
     stage_dir.mkdir()
     for item in APP_ITEMS:
         copy_tree(source / item, stage_dir / item)
+    if installer_version_path(source) == source / "VERSION":
+        copy_tree(source / "VERSION", stage_dir / "VERSION")
 
     old_conf = output / "conf"
     if old_conf.is_dir():
@@ -527,7 +535,10 @@ def commit(
         fail(f"Staged application directory does not exist: {stage_dir}")
     staged_content = output / ".content-new"
     backup_content = output / ".content-prev"
-    app_items = [item for item in INSTALL_ITEMS] if include_app else []
+    app_items = [
+        item for item in INSTALL_ITEMS
+        if item != "VERSION" or (stage_dir / item).is_file()
+    ] if include_app else []
     content_items = (
         [item for item in CONTENT_ITEMS]
         if staged_content.exists()
@@ -561,7 +572,7 @@ def commit(
         },
         "legacy": {
             item: (output / item).exists() or (output / item).is_symlink()
-            for item in LEGACY_APP_ITEMS
+            for item in LEGACY_APP_ITEMS if item not in app_items
         } if app_items else {},
         "manifest_components": {
             name: json.loads(json.dumps(components[name]))
@@ -617,6 +628,7 @@ def prepare_application(
     reinstall_venv: bool = False,
     refresh_content: bool = False,
     reset_config: bool = False,
+    macports_python_packages: bool = False,
 ) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     if read_manifest_value(output, "status") != "in_progress":
@@ -633,7 +645,7 @@ def prepare_application(
     if reset_config:
         shutil.rmtree(stage_dir / "conf")
         shutil.copytree(source / "conf", stage_dir / "conf", symlinks=True)
-    verify_installer_api(stage_dir / "VERSION", supported_api)
+    verify_installer_api(installer_version_path(stage_dir), supported_api)
 
     content = prepare_content(
         assets_repository,
@@ -653,16 +665,20 @@ def prepare_application(
                 _remove_path(legacy_environment)
 
     environment_python = _venv_python(environment)
+    venv_args = ["-m", "venv"]
+    if macports_python_packages:
+        venv_args.append("--system-site-packages")
+    venv_args.append(str(environment))
     if not environment_python.is_file():
         if environment.exists():
             _remove_path(environment)
-        _run_python(python, ["-m", "venv", str(environment)])
+        _run_python(python, venv_args)
         environment_created = True
 
     actual_version = _python_version(str(environment_python))
     if actual_version != required_python:
         _remove_path(environment)
-        _run_python(python, ["-m", "venv", str(environment)])
+        _run_python(python, venv_args)
         environment_created = True
         actual_version = _python_version(str(environment_python))
     if actual_version != required_python:
@@ -671,14 +687,24 @@ def prepare_application(
             f"required version {required_python}."
         )
 
+    if macports_python_packages:
+        if _python_base_prefix(python) != _python_base_prefix(str(environment_python)):
+            fail(
+                "The existing virtual environment uses a different Python installation; "
+                "rerun with --reinstall-venv to use MacPorts Python."
+            )
+        _enable_system_site_packages(environment)
+
     requirements = stage_dir / "requirements.txt"
     requirements_digest = requirements_hash(requirements)
     stamped_digest = read_manifest_value(output, "components.python.requirements_sha256")
     if environment_created or stamped_digest != requirements_digest:
-        _run_python(
-            str(environment_python),
-            ["-m", "pip", "install", "-r", str(requirements)],
-        )
+        pip_args = ["-m", "pip", "install"]
+        if macports_python_packages:
+            pip_args.append("--only-binary=llvmlite,numba")
+        _run_python(str(environment_python), [*pip_args, "-r", str(requirements)])
+    if macports_python_packages:
+        _run_python(str(environment_python), ["-c", "import llvmlite.binding; import numba"])
     _run_python(
         str(environment_python),
         ["-m", "pip", "install", "--no-deps", str(stage_dir)],
@@ -710,6 +736,34 @@ def _venv_python(environment: Path) -> Path:
     if os.name == "nt":
         return environment / "Scripts" / "python.exe"
     return environment / "bin" / "python"
+
+
+def _enable_system_site_packages(environment: Path) -> bool:
+    config = environment / "pyvenv.cfg"
+    try:
+        text = config.read_text(encoding="utf-8")
+        updated, count = re.subn(
+            r"(?im)^([ \t]*include-system-site-packages[ \t]*=[ \t]*)(true|false)[ \t]*(?=\r?$)",
+            r"\g<1>true", text,
+        )
+        if count != 1:
+            fail(f"Invalid include-system-site-packages setting in {config}")
+        if updated == text:
+            return False
+        config.write_text(updated, encoding="utf-8")
+    except OSError as error:
+        fail(f"Unable to configure system site packages in {config}: {error}")
+    return True
+
+
+def _python_base_prefix(python: str) -> Path:
+    result = subprocess.run(
+        [python, "-c", "import sys; print(sys.base_prefix)"],
+        check=False, capture_output=True, text=True,
+    )
+    if result.returncode or not result.stdout.strip():
+        fail(f"Unable to query base Python from {python}: {result.stderr.strip()}")
+    return Path(result.stdout.strip()).resolve()
 
 
 def _run_python(python: str, arguments: list[str]) -> None:
@@ -768,7 +822,7 @@ def commit_application(
     )
     validate(stage_dir, python)
     staged_version = read_app_version(stage_dir / "src" / "wavecymatix" / "VERSION")
-    read_version(stage_dir / "VERSION")
+    read_version(installer_version_path(stage_dir))
     manifest = _read_manifest(output)
     components = manifest.get("components")
     application = components.get("application") if isinstance(components, dict) else None
@@ -787,7 +841,7 @@ def commit_application(
         == (stage_dir / "conf" / "settings.toml").read_bytes()
         and not any(
             (output / item).exists() or (output / item).is_symlink()
-            for item in LEGACY_APP_ITEMS
+            for item in LEGACY_APP_ITEMS if not (stage_dir / item).exists()
         )
     )
     if not no_op:
@@ -863,19 +917,6 @@ def ensure_install_paths(
         fail(f"Configuration file not found: {config}")
 
     output = output.resolve()
-    if configure_default_paths:
-        set_toml_values(
-            config,
-            {
-                "general": {
-                    "playlistDbPath": str(output / "data" / "media_library.db")
-                },
-                "projectm": {
-                    "projectM.presetDeleteBackupPath": str(output / "preset_backup")
-                },
-            },
-        )
-
     try:
         parsed = tomllib.loads(config.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as error:
@@ -883,6 +924,33 @@ def ensure_install_paths(
 
     def normalized_path(value: str) -> str:
         return os.path.normcase(os.path.normpath(os.path.expanduser(value)))
+
+    for section_name, key, relative_path in (
+        ("general", "playlistDbPath", Path("data") / "media_library.db"),
+        ("projectm", "projectM.presetDeleteBackupPath", Path("preset_backup")),
+    ):
+        settings = parsed.get(section_name, {})
+        if not isinstance(settings, dict):
+            fail(f"Invalid TOML table [{section_name}] in {config}")
+        setting_name = next(
+            (name for name in settings if name.lower() == key.lower()), None
+        )
+        current = settings.get(setting_name) if setting_name is not None else None
+        if current is not None and not isinstance(current, str):
+            fail(f"Invalid path setting [{section_name}].{key} in {config}")
+
+        desired = str(output / relative_path)
+        shipped_default = str(Path("/opt/WaveCymatix") / relative_path)
+        if (
+            configure_default_paths
+            or setting_name is None
+            or not current.strip()
+            or normalized_path(current) == normalized_path(shipped_default)
+        ):
+            set_toml_values(config, {section_name: {key: desired}})
+            if setting_name is not None:
+                del settings[setting_name]
+            parsed.setdefault(section_name, {})[key] = desired
 
     for key_prefix, relative_path in INSTALL_CONTENT_PATHS:
         desired = str(output / relative_path)
@@ -924,11 +992,15 @@ def ensure_install_paths(
         ):
             continue
 
-        index = 1
-        while index in used_indexes:
-            index += 1
-        set_toml_values(config, {"projectm": {f"{key_prefix}.{index}": desired}})
-        parsed["projectm"][f"{key_prefix}.{index}"] = desired
+        if key_base not in values_by_lower_name and not used_indexes:
+            setting_key = key_prefix
+        else:
+            index = 1
+            while index in used_indexes:
+                index += 1
+            setting_key = f"{key_prefix}.{index}"
+        set_toml_values(config, {"projectm": {setting_key: desired}})
+        parsed["projectm"][setting_key] = desired
 
 
 def _toml_key(key: str) -> str:
@@ -1084,7 +1156,7 @@ def resolve_source(
 
     if source is None:
         validate_source_contents(source_path)
-    verify_installer_api(source_path / "VERSION", supported_api)
+    verify_installer_api(installer_version_path(source_path), supported_api)
     return {
         "path": str(source_path),
         "commit": commit_hash,
@@ -1506,6 +1578,7 @@ def main() -> int:
     prepare_application_parser.add_argument("--reinstall-venv", action="store_true")
     prepare_application_parser.add_argument("--refresh-content", action="store_true")
     prepare_application_parser.add_argument("--reset-config", action="store_true")
+    prepare_application_parser.add_argument("--macports-python-packages", action="store_true")
 
     resolve_source_parser = subparsers.add_parser("resolve-source")
     resolve_source_parser.add_argument("--repo")
@@ -1590,6 +1663,7 @@ def main() -> int:
                 args.reinstall_venv,
                 args.refresh_content,
                 args.reset_config,
+                args.macports_python_packages,
             )
             print(json.dumps(result))
         elif args.command == "resolve-source":
