@@ -628,6 +628,7 @@ def prepare_application(
     reinstall_venv: bool = False,
     refresh_content: bool = False,
     reset_config: bool = False,
+    macports_python_packages: bool = False,
 ) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     if read_manifest_value(output, "status") != "in_progress":
@@ -664,16 +665,20 @@ def prepare_application(
                 _remove_path(legacy_environment)
 
     environment_python = _venv_python(environment)
+    venv_args = ["-m", "venv"]
+    if macports_python_packages:
+        venv_args.append("--system-site-packages")
+    venv_args.append(str(environment))
     if not environment_python.is_file():
         if environment.exists():
             _remove_path(environment)
-        _run_python(python, ["-m", "venv", str(environment)])
+        _run_python(python, venv_args)
         environment_created = True
 
     actual_version = _python_version(str(environment_python))
     if actual_version != required_python:
         _remove_path(environment)
-        _run_python(python, ["-m", "venv", str(environment)])
+        _run_python(python, venv_args)
         environment_created = True
         actual_version = _python_version(str(environment_python))
     if actual_version != required_python:
@@ -682,14 +687,24 @@ def prepare_application(
             f"required version {required_python}."
         )
 
+    if macports_python_packages:
+        if _python_base_prefix(python) != _python_base_prefix(str(environment_python)):
+            fail(
+                "The existing virtual environment uses a different Python installation; "
+                "rerun with --reinstall-venv to use MacPorts Python."
+            )
+        _enable_system_site_packages(environment)
+
     requirements = stage_dir / "requirements.txt"
     requirements_digest = requirements_hash(requirements)
     stamped_digest = read_manifest_value(output, "components.python.requirements_sha256")
     if environment_created or stamped_digest != requirements_digest:
-        _run_python(
-            str(environment_python),
-            ["-m", "pip", "install", "-r", str(requirements)],
-        )
+        pip_args = ["-m", "pip", "install"]
+        if macports_python_packages:
+            pip_args.append("--only-binary=llvmlite,numba")
+        _run_python(str(environment_python), [*pip_args, "-r", str(requirements)])
+    if macports_python_packages:
+        _run_python(str(environment_python), ["-c", "import llvmlite.binding; import numba"])
     _run_python(
         str(environment_python),
         ["-m", "pip", "install", "--no-deps", str(stage_dir)],
@@ -721,6 +736,34 @@ def _venv_python(environment: Path) -> Path:
     if os.name == "nt":
         return environment / "Scripts" / "python.exe"
     return environment / "bin" / "python"
+
+
+def _enable_system_site_packages(environment: Path) -> bool:
+    config = environment / "pyvenv.cfg"
+    try:
+        text = config.read_text(encoding="utf-8")
+        updated, count = re.subn(
+            r"(?im)^([ \t]*include-system-site-packages[ \t]*=[ \t]*)(true|false)[ \t]*(?=\r?$)",
+            r"\g<1>true", text,
+        )
+        if count != 1:
+            fail(f"Invalid include-system-site-packages setting in {config}")
+        if updated == text:
+            return False
+        config.write_text(updated, encoding="utf-8")
+    except OSError as error:
+        fail(f"Unable to configure system site packages in {config}: {error}")
+    return True
+
+
+def _python_base_prefix(python: str) -> Path:
+    result = subprocess.run(
+        [python, "-c", "import sys; print(sys.base_prefix)"],
+        check=False, capture_output=True, text=True,
+    )
+    if result.returncode or not result.stdout.strip():
+        fail(f"Unable to query base Python from {python}: {result.stderr.strip()}")
+    return Path(result.stdout.strip()).resolve()
 
 
 def _run_python(python: str, arguments: list[str]) -> None:
@@ -1517,6 +1560,7 @@ def main() -> int:
     prepare_application_parser.add_argument("--reinstall-venv", action="store_true")
     prepare_application_parser.add_argument("--refresh-content", action="store_true")
     prepare_application_parser.add_argument("--reset-config", action="store_true")
+    prepare_application_parser.add_argument("--macports-python-packages", action="store_true")
 
     resolve_source_parser = subparsers.add_parser("resolve-source")
     resolve_source_parser.add_argument("--repo")
@@ -1601,6 +1645,7 @@ def main() -> int:
                 args.reinstall_venv,
                 args.refresh_content,
                 args.reset_config,
+                args.macports_python_packages,
             )
             print(json.dumps(result))
         elif args.command == "resolve-source":

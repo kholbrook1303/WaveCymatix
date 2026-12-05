@@ -67,10 +67,11 @@ Enables/disables each audio-source/media-control plugin. See the [Plugin & Monit
 ```
 plexamp = false        # Universal (Linux/Windows/macOS)
 windows_media = false  # Windows only
+macos_media = false    # macOS only; requires mediaremote-adapter
 airplay = false        # Linux only
 bluetooth = false      # Linux only
 spotify = false        # Linux only
-vlc = true             # Linux only
+vlc = true             # Linux/Windows/macOS
 ```
 
 ### `[vlc]`, `[plexamp]` — plugin-specific settings
@@ -134,6 +135,7 @@ systemctl --user restart pulseaudio.service
 | VLC | ✅ | ✅ | ✅ | `vlc`, `python-vlc` | `[plugins] vlc` |
 | Plexamp | ✅ | ⚠️ Manual only | ⚠️ Manual only | Node.js + Plexamp headless client (Plex Pass) | `[plugins] plexamp` |
 | Windows Media Transport Controls | ❌ | ✅ | ❌ | `winsdk` (GSMTC) | `[plugins] windows_media` |
+| macOS Media | ❌ | ❌ | ✅ | mediaremote-adapter | `[plugins] macos_media` |
 | Audio track lookup (ShazamIO) | ✅ | ✅ | ✅ | Network access | `[audio_lookup] enabled` |
 
 Notes:

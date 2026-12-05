@@ -35,6 +35,8 @@ WAVECYMATIX_REF=""
 PROJECTM_REF=""
 ASSETS_REF=""
 
+MEDIAREMOTE_ADAPTER_REPO="https://github.com/ungive/mediaremote-adapter.git"
+MEDIAREMOTE_ADAPTER_COMMIT="9e9dcbe4f05e322a35e818c256b3e960c3a74f28"
 TMP_BUILDS=""
 LIBPROJECTM_VERSION=""
 
@@ -109,6 +111,8 @@ Options:
                             vlc    Installs the latest VLC via the selected
                                 package manager and sets vlc = true in
                                 settings.toml.
+                            macos_media    Builds mediaremote-adapter and
+                                enables system media controls.
 
                             Other Linux-only plugins (bluetooth,
                             shairport-sync, spotifyd) are accepted for CLI
@@ -153,6 +157,9 @@ Examples (run from the repository root):
 
     Enable autostart and install VLC during an install/update:
         ./bin/install-macos.sh --mode update --autostart --plugins vlc
+
+    Install macOS system media integration:
+        ./bin/install-macos.sh --mode update --plugins macos_media
 
     Use a local checkout for application files:
         ./bin/install-macos.sh --mode update --source /Users/me/src/WaveCymatix
@@ -426,12 +433,11 @@ select_package_manager() {
 }
 
 macports_run() {
-    local noninteractive=()
-    if [ "$YES" = "true" ]; then noninteractive+=(-y); fi
+    if [ "$YES" = "true" ]; then set -- -y "$@"; fi
     if [ "$(id -u)" -eq 0 ]; then
-        "$PORT_BIN" "${noninteractive[@]}" "$@"
+        "$PORT_BIN" "$@"
     else
-        sudo "$PORT_BIN" "${noninteractive[@]}" "$@"
+        sudo "$PORT_BIN" "$@"
     fi
 }
 
@@ -509,7 +515,7 @@ ensure_prerequisites() {
     else
         log "Installing/updating MacPorts prerequisites"
         if [ "$REFRESH_PREREQS" = "true" ]; then macports_run selfupdate; fi
-        macports_run install git cmake ffmpeg python312 py312-pip glm pkgconfig llvm-22 py312-llvmlite
+        macports_run install git cmake ffmpeg python312 py312-pip glm pkgconfig llvm-22 py312-llvmlite py312-numba
         PYTHON_BIN="/opt/local/bin/python$REQUIRED_PYTHON_VERSION"
     fi
 
@@ -628,9 +634,8 @@ install_libprojectm() {
     fi
 
     read -r -a projectm_flags <<< "$PROJECTM_CMAKE_FLAGS_MACOS"
-    local -a cmake_prefix_args=()
-    [ -n "$cmake_prefix" ] && cmake_prefix_args+=("-DCMAKE_PREFIX_PATH=$cmake_prefix")
-    cmake "${projectm_flags[@]}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local "${cmake_prefix_args[@]}" -S "$source_dir" -B "$build_dir"
+    [ -n "$cmake_prefix" ] && projectm_flags+=("-DCMAKE_PREFIX_PATH=$cmake_prefix")
+    cmake "${projectm_flags[@]}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -S "$source_dir" -B "$build_dir"
     cmake --build "$build_dir" --parallel "$(sysctl -n hw.ncpu)"
     record_manifest_component projectm in_progress || return 1
     local install_root staged_libdir artifact
@@ -707,6 +712,7 @@ install_wavecymatix() {
     [ "$REINSTALL_VENV" = "true" ] && prepare_args+=(--reinstall-venv)
     [ "$REFRESH_CONTENT" = "true" ] && prepare_args+=(--refresh-content)
     [ "$RESET_CONFIG" = "true" ] && prepare_args+=(--reset-config)
+    [ "$PACKAGE_MANAGER" = "macports" ] && prepare_args+=(--macports-python-packages)
     prepare_result=$(run_installer_core "${prepare_args[@]}") || return 1
     STAGE_DIR=$(printf '%s' "$prepare_result" | "$PYTHON_BIN" -c 'import json,sys; print(json.load(sys.stdin)["stage_dir"])') || return 1
     VENV_PATH=$(printf '%s' "$prepare_result" | "$PYTHON_BIN" -c 'import json,sys; print(json.load(sys.stdin)["venv_path"])') || return 1
@@ -714,6 +720,45 @@ install_wavecymatix() {
     ASSETS_COMMIT=$(printf '%s' "$prepare_result" | "$PYTHON_BIN" -c 'import json,sys; print(json.load(sys.stdin)["assets_commit"])') || return 1
     RESOLVED_ASSETS_REF=$(printf '%s' "$prepare_result" | "$PYTHON_BIN" -c 'import json,sys; print(json.load(sys.stdin)["assets_ref"])') || return 1
     HAD_USER_CONFIG=$(printf '%s' "$prepare_result" | "$PYTHON_BIN" -c 'import json,sys; print(str(json.load(sys.stdin)["had_user_config"]).lower())') || return 1
+}
+
+install_macos_media_plugin() {
+    local checkout source_dir commit build_dir
+    local adapter_root
+    adapter_root=$("$PYTHON_BIN" -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' \
+        "$INSTALLATION_PATH/runtime/mediaremote-adapter-$MEDIAREMOTE_ADAPTER_COMMIT") || return 1
+    build_dir="$adapter_root/build"
+    MACOS_MEDIA_SCRIPT="$adapter_root/source/bin/mediaremote-adapter.pl"
+    MACOS_MEDIA_FRAMEWORK="$build_dir/MediaRemoteAdapter.framework"
+    if [ -f "$adapter_root/.build-complete" ] && [ -f "$MACOS_MEDIA_SCRIPT" ] &&
+        [ -f "$MACOS_MEDIA_FRAMEWORK/MediaRemoteAdapter" ]; then
+        log "Reusing mediaremote-adapter $MEDIAREMOTE_ADAPTER_COMMIT"
+        return 0
+    fi
+
+    rm -f "$adapter_root/.build-complete"
+    checkout=$(run_installer_core checkout --repo "$MEDIAREMOTE_ADAPTER_REPO" \
+        --ref "$MEDIAREMOTE_ADAPTER_COMMIT" --cache "$adapter_root/source") || return 1
+    source_dir=$(printf '%s' "$checkout" | "$PYTHON_BIN" -c 'import json,sys; print(json.load(sys.stdin)["path"])') || return 1
+    commit=$(printf '%s' "$checkout" | "$PYTHON_BIN" -c 'import json,sys; print(json.load(sys.stdin)["commit"])') || return 1
+    if [ "$commit" != "$MEDIAREMOTE_ADAPTER_COMMIT" ]; then
+        echo "mediaremote-adapter checkout did not match the pinned commit." >&2
+        return 1
+    fi
+    cmake -DCMAKE_BUILD_TYPE=Release -S "$source_dir" -B "$build_dir" || return 1
+    cmake --build "$build_dir" --target MediaRemoteAdapter --parallel "$(sysctl -n hw.ncpu)" || return 1
+    if [ ! -f "$MACOS_MEDIA_SCRIPT" ] || [ ! -f "$MACOS_MEDIA_FRAMEWORK/MediaRemoteAdapter" ]; then
+        echo "mediaremote-adapter build did not produce the required script and framework." >&2
+        return 1
+    fi
+    printf '%s\n' "$MEDIAREMOTE_ADAPTER_COMMIT" > "$adapter_root/.build-complete"
+}
+
+configure_macos_media_plugin() {
+    run_installer_core configure-settings --config "$STAGE_DIR/conf/settings.toml" \
+        --set plugins.macos_media=true \
+        --set "macos_media.adapter_script=$MACOS_MEDIA_SCRIPT" \
+        --set "macos_media.adapter_framework=$MACOS_MEDIA_FRAMEWORK"
 }
 
 configure_wavecymatix() {
@@ -1098,13 +1143,17 @@ fi
 select_package_manager
 
 INSTALL_VLC_PLUGIN="false"
+INSTALL_MACOS_MEDIA_PLUGIN="false"
 if [ -n "$INSTALLATION_PLUGINS" ]; then
     IFS=',' read -ra parts <<< "$INSTALLATION_PLUGINS"
-    for part in "${parts[@]}"; do
+    for part in ${parts[@]+"${parts[@]}"}; do
         part="${part//[[:space:]]/}"
         case "$part" in
             vlc)
                 INSTALL_VLC_PLUGIN="true"
+                ;;
+            macos_media)
+                INSTALL_MACOS_MEDIA_PLUGIN="true"
                 ;;
             *)
                 log "Plugin '$part' is not supported on macOS, ignoring"
@@ -1158,6 +1207,17 @@ if [ "$HAD_USER_CONFIG" = "false" ]; then
     fi
 fi
 
+if [ "$INSTALL_MACOS_MEDIA_PLUGIN" = "true" ]; then
+    if [ ! -f "$STAGE_DIR/src/wavecymatix/core/plugins/MacOSMedia.py" ]; then
+        echo "The selected WaveCymatix source does not contain the macOS media plugin." >&2
+        exit 1
+    fi
+    progress "Building macOS media adapter"
+    record_manifest_component plugin-macos-media in_progress
+    install_macos_media_plugin
+    configure_macos_media_plugin
+fi
+
 progress "Validating and applying staged application files"
 stop_wavecymatix
 commit_args=(commit-application --stage "$STAGE_DIR" \
@@ -1173,6 +1233,9 @@ if [ "$INSTALL_VLC_PLUGIN" = "true" ]; then
     record_manifest_component plugin-vlc in_progress
     install_vlc_plugin
     record_manifest_component plugin-vlc installed package_manager "$PACKAGE_MANAGER"
+fi
+if [ "$INSTALL_MACOS_MEDIA_PLUGIN" = "true" ]; then
+    record_manifest_component plugin-macos-media installed commit "$MEDIAREMOTE_ADAPTER_COMMIT"
 fi
 configure_vlc_runtime
 

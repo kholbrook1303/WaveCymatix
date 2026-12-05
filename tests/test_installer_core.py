@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import venv
 from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
@@ -649,6 +650,103 @@ class InstallerCoreTests(unittest.TestCase):
             ),
             python_calls,
         )
+
+    def test_prepare_application_enables_macports_packages_in_existing_venv(self):
+        installer_core.manifest_operation(self.output, "begin")
+        installer_core.update_manifest_component(
+            self.output, "python", "installed", {"requirements_sha256": "same-digest"}
+        )
+        environment = self.output / ".venv"
+        python_path = installer_core._venv_python(environment)
+        python_path.parent.mkdir(parents=True)
+        python_path.write_text("", encoding="utf-8")
+        config = environment / "pyvenv.cfg"
+        config.write_text("include-system-site-packages = false\n", encoding="utf-8")
+        content = {"path": "", "ref": "main", "commit": "commit", "staged": False}
+        with (
+            mock.patch.object(installer_core, "prepare_content", return_value=content),
+            mock.patch.object(installer_core, "_run_python") as run_python,
+            mock.patch.object(installer_core, "_python_version", return_value="3.12"),
+            mock.patch.object(installer_core, "_python_base_prefix", return_value=Path("base")),
+            mock.patch.object(installer_core, "_full_python_version", return_value="3.12.1"),
+            mock.patch.object(installer_core, "requirements_hash", return_value="same-digest"),
+        ):
+            result = installer_core.prepare_application(
+                self.source, self.output, "system-python", "3.12", 1,
+                "https://example.invalid/assets.git", "main", macports_python_packages=True,
+            )
+        self.assertIn("include-system-site-packages = true", config.read_text())
+        run_python.assert_any_call(
+            str(python_path),
+            ["-m", "pip", "install", "--only-binary=llvmlite,numba",
+             "-r", str(Path(result["stage_dir"]) / "requirements.txt")],
+        )
+
+    def test_prepare_application_creates_macports_venv_with_system_packages(self):
+        installer_core.manifest_operation(self.output, "begin")
+        environment = self.output / ".venv"
+        python_path = installer_core._venv_python(environment)
+        content = {"path": "", "ref": "main", "commit": "commit", "staged": False}
+        calls = []
+
+        def fake_run_python(python, arguments):
+            calls.append((python, arguments))
+            if arguments[:2] == ["-m", "venv"]:
+                python_path.parent.mkdir(parents=True, exist_ok=True)
+                python_path.write_text("", encoding="utf-8")
+                (environment / "pyvenv.cfg").write_text(
+                    "include-system-site-packages = true\n", encoding="utf-8"
+                )
+
+        with (
+            mock.patch.object(installer_core, "prepare_content", return_value=content),
+            mock.patch.object(installer_core, "_run_python", side_effect=fake_run_python),
+            mock.patch.object(installer_core, "_python_version", return_value="3.12"),
+            mock.patch.object(installer_core, "_python_base_prefix", return_value=Path("base")),
+            mock.patch.object(installer_core, "_full_python_version", return_value="3.12.1"),
+        ):
+            installer_core.prepare_application(
+                self.source, self.output, "system-python", "3.12", 1,
+                "https://example.invalid/assets.git", "main", macports_python_packages=True,
+            )
+        self.assertIn(
+            ("system-python", ["-m", "venv", "--system-site-packages", str(environment)]),
+            calls,
+        )
+        self.assertIn((str(python_path), ["-c", "import llvmlite.binding; import numba"]), calls)
+
+    def test_system_site_packages_enables_real_venv_without_recreating_it(self):
+        environment = self.root / "isolated"
+        venv.EnvBuilder(with_pip=False).create(environment)
+        python = installer_core._venv_python(environment)
+        command = [str(python), "-c", "import json, site; print(json.dumps(site.getsitepackages()))"]
+        before = json.loads(subprocess.check_output(command, text=True))
+        self.assertTrue(installer_core._enable_system_site_packages(environment))
+        after = json.loads(subprocess.check_output(command, text=True))
+        self.assertTrue(set(after) - set(before))
+        self.assertFalse(installer_core._enable_system_site_packages(environment))
+
+    def test_macports_venv_from_other_python_is_not_modified(self):
+        installer_core.manifest_operation(self.output, "begin")
+        environment = self.output / ".venv"
+        python_path = installer_core._venv_python(environment)
+        python_path.parent.mkdir(parents=True)
+        python_path.write_text("", encoding="utf-8")
+        config = environment / "pyvenv.cfg"
+        config.write_text("include-system-site-packages = false\n", encoding="utf-8")
+        content = {"path": "", "ref": "main", "commit": "commit", "staged": False}
+        with (
+            mock.patch.object(installer_core, "prepare_content", return_value=content),
+            mock.patch.object(installer_core, "_python_version", return_value="3.12"),
+            mock.patch.object(installer_core, "_python_base_prefix",
+                              side_effect=[Path("macports"), Path("other")]),
+            self.assertRaisesRegex(RuntimeError, "--reinstall-venv"),
+        ):
+            installer_core.prepare_application(
+                self.source, self.output, "system-python", "3.12", 1,
+                "https://example.invalid/assets.git", "main", macports_python_packages=True,
+            )
+        self.assertEqual(config.read_text(), "include-system-site-packages = false\n")
 
     def test_stage_and_commit_preserve_user_state_and_runtime(self):
         self.output.mkdir()

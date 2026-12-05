@@ -20,6 +20,7 @@ from wavecymatix.core.monitors.Display import Display
 
 from wavecymatix.core.plugins.Airplay import Airplay
 from wavecymatix.core.plugins.Bluetooth import Bluetooth
+from wavecymatix.core.plugins.MacOSMedia import MacOSMedia
 from wavecymatix.core.plugins.Plexamp import Plexamp
 from wavecymatix.core.plugins.Spotify import Spotify
 from wavecymatix.core.plugins.VLC import VLC
@@ -54,6 +55,7 @@ class RenderingLoop:
     ALL_PLUGINS = [
         ('airplay', Airplay),
         ('bluetooth', Bluetooth),
+        ('macos_media', MacOSMedia),
         ('plexamp', Plexamp),
         ('spotify', Spotify),
         ('vlc', VLC),

@@ -150,6 +150,10 @@ plexamp = false
 # windows_media is a boolean parameter to enable/disable Windows Media Transport control
 windows_media = false
 
+# macos_media enables macOS system media controls; requires mediaremote-adapter
+# Install and configure the adapter with the macOS installer using -p macos_media
+macos_media = false
+
 # Linux plugins
 # airplay is a boolean parameter to enable/disable AirPlay device control
 # bluetooth is a boolean parameter to enable/disable bluetooth device control
@@ -159,6 +163,14 @@ airplay = false
 bluetooth = false
 spotify = false
 vlc = true
+
+[macos_media]
+# Paths are required when the macos_media plugin is enabled.
+# adapter_script is the path to the adapter's bin/mediaremote-adapter.pl file.
+# adapter_framework is the path to the built MediaRemoteAdapter.framework directory.
+# The macOS installer fills these paths when -p macos_media is selected.
+adapter_script = ""
+adapter_framework = ""
 
 [vlc]
 # VLC listener is only supported on Linux systems (uses pyudev for USB detection)
