@@ -29,8 +29,9 @@ definitions remain in `conf/sprites.ini`.
 
 During an application update, the installer adds settings and tables present in
 the shipped TOML defaults but missing from your files. Existing values and
-comments are left unchanged, so new settings become available without requiring
-manual config edits.
+comments are left unchanged, except for installer-managed paths: missing or
+blank paths are populated, and shipped default paths are relocated to the
+current installation directory. Existing custom paths are preserved.
 
 <details>
 <summary><b>WaveCymatix Configuration</b></summary>
@@ -85,6 +86,12 @@ Enable/configure the three visual modes (`projectm`, `slideshow` of local images
 
 ### `[projectm]`
 projectMSDL/libprojectM window and rendering settings (fullscreen, resolution, preset/texture paths, FPS, mesh size, transitions, etc.). See the inline comments in `settings.toml` for details on each key.
+
+The installers set installation-owned paths relative to the install directory:
+`playlistDbPath` to `data/media_library.db`, `projectM.presetDeleteBackupPath`
+to `preset_backup`, `projectM.presetPath` to `presets`, `projectM.texturePath`
+to `textures`, and `projectM.texturePath.1` to `sprites`. Additional custom
+preset and texture paths are preserved.
 
 > **Raspberry Pi resolution guidance:**
 > - Raspberry Pi 5 (HDMI): `width=1280 height=720`

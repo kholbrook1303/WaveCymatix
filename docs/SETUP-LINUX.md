@@ -256,10 +256,11 @@ cp /tmp/Builds/projectM-presets-rpi5/presets/ /opt/WaveCymatix/ -R
 cp /tmp/Builds/projectM-presets-rpi5/textures/ /opt/WaveCymatix/ -R
 ```
 
-Adjust /opt/WaveCymatix/conf/settings.toml to include the preset and texture directories
+Adjust /opt/WaveCymatix/conf/settings.toml to include the preset, texture, and sprite directories
 ```
 "projectM.presetPath" = "/opt/WaveCymatix/presets"
 "projectM.texturePath" = "/opt/WaveCymatix/textures"
+"projectM.texturePath.1" = "/opt/WaveCymatix/sprites"
 ```
 
 </details>

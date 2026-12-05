@@ -917,19 +917,6 @@ def ensure_install_paths(
         fail(f"Configuration file not found: {config}")
 
     output = output.resolve()
-    if configure_default_paths:
-        set_toml_values(
-            config,
-            {
-                "general": {
-                    "playlistDbPath": str(output / "data" / "media_library.db")
-                },
-                "projectm": {
-                    "projectM.presetDeleteBackupPath": str(output / "preset_backup")
-                },
-            },
-        )
-
     try:
         parsed = tomllib.loads(config.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as error:
@@ -937,6 +924,33 @@ def ensure_install_paths(
 
     def normalized_path(value: str) -> str:
         return os.path.normcase(os.path.normpath(os.path.expanduser(value)))
+
+    for section_name, key, relative_path in (
+        ("general", "playlistDbPath", Path("data") / "media_library.db"),
+        ("projectm", "projectM.presetDeleteBackupPath", Path("preset_backup")),
+    ):
+        settings = parsed.get(section_name, {})
+        if not isinstance(settings, dict):
+            fail(f"Invalid TOML table [{section_name}] in {config}")
+        setting_name = next(
+            (name for name in settings if name.lower() == key.lower()), None
+        )
+        current = settings.get(setting_name) if setting_name is not None else None
+        if current is not None and not isinstance(current, str):
+            fail(f"Invalid path setting [{section_name}].{key} in {config}")
+
+        desired = str(output / relative_path)
+        shipped_default = str(Path("/opt/WaveCymatix") / relative_path)
+        if (
+            configure_default_paths
+            or setting_name is None
+            or not current.strip()
+            or normalized_path(current) == normalized_path(shipped_default)
+        ):
+            set_toml_values(config, {section_name: {key: desired}})
+            if setting_name is not None:
+                del settings[setting_name]
+            parsed.setdefault(section_name, {})[key] = desired
 
     for key_prefix, relative_path in INSTALL_CONTENT_PATHS:
         desired = str(output / relative_path)
@@ -978,11 +992,15 @@ def ensure_install_paths(
         ):
             continue
 
-        index = 1
-        while index in used_indexes:
-            index += 1
-        set_toml_values(config, {"projectm": {f"{key_prefix}.{index}": desired}})
-        parsed["projectm"][f"{key_prefix}.{index}"] = desired
+        if key_base not in values_by_lower_name and not used_indexes:
+            setting_key = key_prefix
+        else:
+            index = 1
+            while index in used_indexes:
+                index += 1
+            setting_key = f"{key_prefix}.{index}"
+        set_toml_values(config, {"projectm": {setting_key: desired}})
+        parsed["projectm"][setting_key] = desired
 
 
 def _toml_key(key: str) -> str:

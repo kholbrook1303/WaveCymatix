@@ -14,7 +14,7 @@ log_level = 20
 touch_rotation_degrees = 0
 
 # playlistDbPath is the sqlite file used to persist playlists/favorites
-playlistDbPath = "/opt/WaveCymatix/data/media_library.db"
+playlistDbPath = ""
 
 # pcm_cache_seconds defines the duration in seconds for which the PCM audio data (Currently only audio lookups use this for NowPlaying).
 pcm_cache_seconds = 10
@@ -180,13 +180,13 @@ adapter_framework = ""
 # listener_shuffle determines whether or not to shuffle the playlist when new audio files are detected (only applicable for local/usb listener source)
 listener_enabled = false
 listener_source = "local"
-listener_path = "/home/kiley/Music"
+listener_path = ""
 listener_shuffle = true
 
 [plexamp]
-plex_url = "http://arc13.homeip.net:32400"
-plex_token = "ZwvHscGXzQB5ZXGwQzix"
-plex_client = "DESKTOP CP9DNOU"
+plex_url = ""
+plex_token = ""
+plex_client = ""
 
 [audio_lookup]
 # enabled is a boolean parameter to enable/disable audio track lookup functionality.  
@@ -221,7 +221,7 @@ video_background_enabled = true
 # slideshow.randomize is a boolean parameter to enable/disable randomization of the slideshow order
 # slideshow.slide_duration is the duration in seconds for each slide to be displayed before transitioning to the next one
 # slideshow.fade_duration is the duration in seconds for the fade transition between slides
-"slideshow.directory" = "/home/kiley/Pictures"
+"slideshow.directory" = ""
 "slideshow.randomize" = true
 "slideshow.slide_duration" = 8.0
 "slideshow.fade_duration" = 2.0
@@ -233,7 +233,7 @@ video_background_enabled = true
 # video_background.directory is the file path to the directory containing the videos for the background
 # video_background.randomize is a boolean parameter to enable/disable randomization of the video background order
 # video_background.muted is a boolean parameter to enable/disable muting of the video background audio
-"video_background.directory" = "/home/kiley/Videos"
+"video_background.directory" = ""
 "video_background.randomize" = true
 "video_background.muted" = true
 
@@ -295,22 +295,22 @@ video_background_enabled = true
 
 # Default path where projectM will search for presets and textures. The directory will be searched recursively.
 # To add additional preset paths, add them as shown in the examples below.
-"projectM.presetPath" = "/opt/WaveCymatix/presets"
-#projectM.presetPath.1 = /yet/another/preset/path
-#projectM.presetPath.2 = /yet/another/preset/path
+#"projectM.presetPath" = "/a/preset/path"
+#"projectM.presetPath.1" = "/another/preset/path"
+#"projectM.presetPath.2" = "/yet/another/preset/path"
 
 # projectM.defaultPlaylist is the preferred startup playlist when favorites is empty
 "projectM.defaultPlaylist" = "favorites"
 
 # Default setting/path where projectM will backup presets that were deleted
 "projectM.presetDeleteBackupEnabled" = true
-"projectM.presetDeleteBackupPath" = "/opt/WaveCymatix/preset_backup"
+#"projectM.presetDeleteBackupPath" = "/a/preset_backup/path/"
 
 # Default path where projectM will search for additional textures. The directory will be searched recursively.
 # To add additional texture paths, add them as shown in the examples below.
-"projectM.texturePath" = "/opt/WaveCymatix/textures"
-"projectM.texturePath.1" = "/opt/WaveCymatix/sprites"
-#projectM.texturePath.2 = /yet/another/texture/path
+#"projectM.texturePath" = "/a/texture/path"
+#"projectM.texturePath.1" = "/another/texture/path"
+#"projectM.texturePath.2" = "/yet/another/texture/path"
 
 # Default sprite index to use with logo hotkeys (single or comma separated list of img ids from the sprites.ini).
 # If nothing is specified the logo hotkeys will simply not load/unload sprite logos.

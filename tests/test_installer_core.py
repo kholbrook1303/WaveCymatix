@@ -1372,6 +1372,36 @@ class InstallerCoreTests(unittest.TestCase):
         installer_core.ensure_install_paths(config, self.output)
         self.assertEqual(config.read_text(encoding="utf-8"), configured)
 
+    def test_ensure_install_paths_adds_active_default_visual_paths(self):
+        config = self.output / "conf" / "settings.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            "[projectm]\n"
+            '#"projectM.presetPath" = "/a/preset/path"\n'
+            '#"projectM.texturePath" = "/a/texture/path"\n'
+            '#"projectM.texturePath.1" = "/another/texture/path"\n',
+            encoding="utf-8",
+        )
+
+        installer_core.ensure_install_paths(config, self.output)
+
+        configured = config.read_text(encoding="utf-8")
+        parsed = installer_core.tomllib.loads(configured)["projectm"]
+        self.assertEqual(
+            parsed["projectM.presetPath"], str(self.output.resolve() / "presets")
+        )
+        self.assertEqual(
+            parsed["projectM.texturePath"], str(self.output.resolve() / "textures")
+        )
+        self.assertEqual(
+            parsed["projectM.texturePath.1"], str(self.output.resolve() / "sprites")
+        )
+        self.assertIn('#"projectM.presetPath" = "/a/preset/path"', configured)
+        self.assertIn('#"projectM.texturePath" = "/a/texture/path"', configured)
+
+        installer_core.ensure_install_paths(config, self.output)
+        self.assertEqual(config.read_text(encoding="utf-8"), configured)
+
     def test_ensure_install_paths_replaces_shipped_paths_in_place(self):
         config = self.output / "conf" / "settings.toml"
         config.parent.mkdir(parents=True)
@@ -1487,6 +1517,52 @@ class InstallerCoreTests(unittest.TestCase):
         configured = config.read_text(encoding="utf-8")
         self.assertIn('playlistDbPath = "/user/media.db"', configured)
         self.assertIn('"projectM.presetDeleteBackupPath" = "/user/backup"', configured)
+
+    def test_ensure_install_paths_fills_blank_and_missing_data_paths(self):
+        config = self.output / "settings.toml"
+        self.output.mkdir()
+        config.write_text(
+            '[general]\nplaylistDbPath = ""\n'
+            '[projectm]\n'
+            '#"projectM.presetDeleteBackupPath" = "/a/preset_backup/path/"\n',
+            encoding="utf-8",
+        )
+
+        installer_core.ensure_install_paths(config, self.output)
+
+        configured = config.read_text(encoding="utf-8")
+        parsed = installer_core.tomllib.loads(configured)
+        self.assertEqual(
+            parsed["general"]["playlistDbPath"],
+            str(self.output.resolve() / "data" / "media_library.db"),
+        )
+        self.assertEqual(
+            parsed["projectm"]["projectM.presetDeleteBackupPath"],
+            str(self.output.resolve() / "preset_backup"),
+        )
+        self.assertIn('#"projectM.presetDeleteBackupPath" = "/a/preset_backup/path/"', configured)
+
+    def test_ensure_install_paths_relocates_shipped_data_paths(self):
+        config = self.output / "settings.toml"
+        self.output.mkdir()
+        config.write_text(
+            '[general]\nplaylistDbPath = "/opt/WaveCymatix/data/media_library.db"\n'
+            '[projectm]\n'
+            '"projectM.presetDeleteBackupPath" = "/opt/WaveCymatix/preset_backup"\n',
+            encoding="utf-8",
+        )
+
+        installer_core.ensure_install_paths(config, self.output)
+
+        parsed = installer_core.tomllib.loads(config.read_text(encoding="utf-8"))
+        self.assertEqual(
+            parsed["general"]["playlistDbPath"],
+            str(self.output.resolve() / "data" / "media_library.db"),
+        )
+        self.assertEqual(
+            parsed["projectm"]["projectM.presetDeleteBackupPath"],
+            str(self.output.resolve() / "preset_backup"),
+        )
 
     def test_ensure_install_paths_handles_windows_paths(self):
         config = self.output / "settings.toml"
